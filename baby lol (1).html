@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buy Product - Payment Verification</title>
+    <style>
+        /* General Styling */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background: #f0f2f5; 
+            color: #333;
+        }
+
+        /* Card Styles */
+        .card, .platform-card {
+            background: white;
+            padding: 2rem;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: center;
+            max-width: 350px;
+            width: 100%;
+            transition: all 0.3s;
+        }
+
+        /* Success/Verify Card is hidden initially */
+        .platform-card {
+            display: none; 
+            border: 4px solid #0088cc; /* Telegram Blue Border */
+        }
+
+        .product-img {
+            width: 100%;
+            height: 200px;
+            object-fit: cover;
+            border-radius: 10px;
+            background-color: #ddd;
+            margin-bottom: 15px;
+        }
+
+        h2 { margin-bottom: 10px; }
+        .price { font-size: 1.5rem; color: #2ecc71; font-weight: bold; margin: 10px 0; }
+
+        /* Buttons */
+        .btn {
+            padding: 12px 25px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1rem;
+            margin-top: 10px;
+            width: 100%;
+            font-weight: bold;
+            color: white;
+            transition: transform 0.2s;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+            text-decoration: none;
+        }
+        .btn:active { transform: scale(0.98); }
+
+        /* Google Pay Button */
+        .btn-gpay {
+            background-color: #000;
+        }
+        .btn-gpay:hover { background-color: #333; }
+
+        /* Telegram Button */
+        .btn-telegram {
+            background-color: #0088cc; /* Official Telegram Blue */
+        }
+        .btn-telegram:hover { background-color: #0077b5; }
+
+    </style>
+</head>
+<body>
+
+    <div class="card" id="product-section">
+        <img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQ09jUzBDwR8HK82GiV--0YsCfHta_Cw52Znis9S_ibgD1nRT9dU8ahegwE&s=10" alt="Product Image" class="product-img">
+        <h2 id="product-name">GROWTH</h2>
+        <p>FULL DETAILS .</p>
+        
+        <div class="price">₹ 1</div>
+
+        <button class="btn btn-gpay" onclick="payWithGPay()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><path d="M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2ZM10 17L5 12L6.41 10.59L10 14.17L17.59 6.58L19 8L10 17Z"/></svg>
+            Buy with UPI
+        </button>
+    </div>
+
+    <div class="platform-card" id="verify-section">
+        <svg width="60" height="60" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-bottom:10px;">
+            <circle cx="120" cy="120" r="120" fill="#29B6F6"/>
+            <path d="M54 116.333L186 64L154.667 218.667L109.333 149.333L168 90.6667L93.3333 138.667L54 116.333Z" fill="white"/>
+        </svg>
+
+        <h2>Confirm Payment</h2>
+        <p>Payment And Share Screen shot.</p>
+        <p style="font-size: 0.9rem; color: #555;">Send screenshot to get the PDF file.</p>
+        
+        <hr style="opacity: 0.2; margin: 15px 0;">
+
+        <button onclick="openTelegram()" class="btn btn-telegram">
+            Send Screenshot on Telegram
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
+
+        <p style="font-size: 0.8rem; margin-top: 15px; opacity: 0.7;">
+            Admin ID: @NOTPROTO
+        </p>
+    </div>
+
+    <script>
+        // --- YOUR SETTINGS ---
+        var upi_id = "KEWAT25@fam"; 
+        var amount = "1";
+        var telegram_username = "NOTPROTO"; // Your Telegram Username (without @)
+        // ---------------------
+
+        function payWithGPay() {
+            var name = "NotProto Store";
+            var note = "Purchase Verification";
+
+            // Create UPI Link
+            var upiLink = "upi://pay?pa=" + upi_id + "&pn=" + encodeURIComponent(name) + "&am=" + amount + "&cu=INR" + "&tn=" + encodeURIComponent(note);
+
+            // 1. Open GPay/UPI App
+            if (/Android|iPhone/i.test(navigator.userAgent)) {
+                window.location.href = upiLink;
+            } else {
+                alert("Please open this on Mobile to Pay via App.");
+            }
+
+            // 2. Wait 3 seconds, then show Telegram Page
+            setTimeout(function() {
+                document.getElementById('product-section').style.display = 'none';
+                document.getElementById('verify-section').style.display = 'block';
+            }, 3000); 
+        }
+
+        function openTelegram() {
+            // Opens your Telegram chat
+            window.open("https://t.me/" + telegram_username, '_blank');
+        }
+    </script>
+
+</body>
+</html>
