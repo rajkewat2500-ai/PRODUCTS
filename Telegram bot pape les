@@ -1,0 +1,238 @@
+import io
+import logging
+import sqlite3
+import asyncio
+import qrcode
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+
+# --- CONFIGURATION ---
+TOKEN = '8489829581:AAEwONoj5uPSqT7vsY7KYWKJvZQzIRfKl1E'
+ADMIN_ID = 8265894608 
+UPI_ID = "kewat25@fam"
+
+# --- DATABASE SETUP ---
+def init_db():
+    conn = sqlite3.connect('store.db')
+    cursor = conn.cursor()
+    cursor.execute('''CREATE TABLE IF NOT EXISTS products 
+                    (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, price TEXT, details TEXT)''')
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY)''')
+    conn.commit()
+    conn.close()
+
+# States for Admin Panel (Adding Product)
+NAME, PRICE, DETAILS = range(3)
+
+# --- USER SIDE ---
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    init_db()
+    user_id = update.effective_user.id
+    conn = sqlite3.connect('store.db')
+    conn.execute("INSERT OR IGNORE INTO users VALUES (?)", (user_id,))
+    conn.commit()
+    conn.close()
+
+    keyboard = [[InlineKeyboardButton("🛍️ View Products", callback_data='view_prods')]]
+    text = "👋 Welcome to our Store!\nProducts dekhne ke liye niche click karein:"
+    
+    if update.message:
+        await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard))
+    else:
+        await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard))
+
+async def view_products(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    
+    conn = sqlite3.connect('store.db')
+    prods = conn.execute("SELECT id, name, price FROM products").fetchall()
+    conn.close()
+
+    if not prods:
+        keyboard = [[InlineKeyboardButton("⬅️ Back", callback_data='back_to_start')]]
+        await query.edit_message_text("❌ Abhi koi products available nahi hain.", reply_markup=InlineKeyboardMarkup(keyboard))
+        return
+
+    keyboard = [[InlineKeyboardButton(f"{p[1]} - ₹{p[2]}", callback_data=f"buy_{p[0]}")] for p in prods]
+    keyboard.append([InlineKeyboardButton("⬅️ Back", callback_data='back_to_start')])
+    await query.edit_message_text("🛒 Sabhi Products yahan hain:", reply_markup=InlineKeyboardMarkup(keyboard))
+
+# --- PURCHASE PROCESS ---
+async def buy_process(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    p_id = query.data.split('_')[1]
+    
+    conn = sqlite3.connect('store.db')
+    p = conn.execute("SELECT name, price FROM products WHERE id=?", (p_id,)).fetchone()
+    conn.close()
+    
+    if not p:
+        await query.edit_message_text("❌ Product nahi mila.")
+        return
+
+    upi_link = f"upi://pay?pa={UPI_ID}&am={p[1]}&cu=INR"
+    qr = qrcode.make(upi_link)
+    buf = io.BytesIO()
+    qr.save(buf, format='PNG')
+    buf.seek(0)
+    
+    context.user_data['buying_id'] = p_id
+    await query.message.reply_photo(
+        photo=buf, 
+        caption=f"📦 *{p[0]}*\n💰 *Price:* ₹{p[1]}\n\nPayment karke screenshot yahan send karein.",
+        parse_mode='Markdown'
+    )
+
+async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.photo:
+        p_id = context.user_data.get('buying_id')
+        if not p_id:
+            await update.message.reply_text("❌ Pehle product select karein!")
+            return
+
+        proc_msg = await update.message.reply_text("⏳ `[░░░░░░░░░░]` 0% Processing...")
+        await asyncio.sleep(0.7)
+        await proc_msg.edit_text("⏳ `[▓▓▓▓░░░░░░]` 40% Verifying...")
+        await asyncio.sleep(0.7)
+        await proc_msg.edit_text("⏳ `[▓▓▓▓▓▓▓▓▓░]` 99% Finalizing...")
+        
+        # Admin ke approval ke liye store karna message ID
+        context.bot_data[f"status_msg_{update.effective_user.id}"] = proc_msg.message_id
+        
+        kb = [[InlineKeyboardButton("✅ Approve", callback_data=f"app_{update.effective_user.id}_{p_id}"),
+               InlineKeyboardButton("❌ Reject", callback_data=f"rej_{update.effective_user.id}")]]
+        
+        await context.bot.send_photo(
+            chat_id=ADMIN_ID, 
+            photo=update.message.photo[-1].file_id, 
+            caption=f"🔔 *New Order!*\nUser: {update.effective_user.first_name}\nID: `{update.effective_user.id}`", 
+            reply_markup=InlineKeyboardMarkup(kb),
+            parse_mode='Markdown'
+        )
+
+# --- ADMIN ACTIONS ---
+async def admin_decision(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data.split('_')
+    action, user_id = data[0], int(data[1])
+    
+    status_msg_id = context.bot_data.get(f"status_msg_{user_id}")
+
+    if action == "app":
+        p_id = data[2]
+        conn = sqlite3.connect('store.db')
+        row = conn.execute("SELECT details FROM products WHERE id=?", (p_id,)).fetchone()
+        conn.close()
+        
+        details = row[0] if row else "Details not found."
+        
+        if status_msg_id:
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=user_id, 
+                    message_id=status_msg_id, 
+                    text="✅ `[▓▓▓▓▓▓▓▓▓▓]` 100% Payment Verified!"
+                )
+            except: pass
+
+        await context.bot.send_message(chat_id=user_id, text=f"🎉 *Payment Successful!*\n\nYe rahi aapki details: {details}", parse_mode='Markdown')
+        await query.edit_message_caption("✅ User ko details bhej di gayi hain.")
+    else:
+        if status_msg_id:
+            try:
+                await context.bot.edit_message_text(chat_id=user_id, message_id=status_msg_id, text="❌ Payment Rejected.")
+            except: pass
+        await context.bot.send_message(chat_id=user_id, text="❌ Rejection: Aapka screenshot verify nahi ho paya.")
+        await query.edit_message_caption("❌ Request reject kar di gayi.")
+
+# --- ADMIN PANEL (DELETE) ---
+async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    conn = sqlite3.connect('store.db')
+    prods = conn.execute("SELECT id, name FROM products").fetchall()
+    conn.close()
+    
+    if not prods:
+        await update.message.reply_text("❌ No products to delete.")
+        return
+        
+    keyboard = [[InlineKeyboardButton(f"Delete {p[1]} ❌", callback_data=f"del_{p[0]}")] for p in prods]
+    await update.message.reply_text("🛠️ *Admin Panel: Manage Products*", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+
+async def delete_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    p_id = query.data.split('_')[1]
+    conn = sqlite3.connect('store.db')
+    conn.execute("DELETE FROM products WHERE id=?", (p_id,))
+    conn.commit()
+    conn.close()
+    await query.answer("Deleted!")
+    await query.edit_message_text("✅ Product successfully delete ho gaya.")
+
+# --- ADMIN CONVERSATION (ADD PRODUCT) ---
+async def admin_start_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return ConversationHandler.END
+    await update.message.reply_text("🆕 *New Product Add*\nProduct ka Naam likho:")
+    return NAME
+
+async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['p_name'] = update.message.text
+    await update.message.reply_text("Price likho (e.g. 500):")
+    return PRICE
+
+async def get_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['p_price'] = update.message.text
+    await update.message.reply_text("Details ya Link likho jo user ko dena hai:")
+    return DETAILS
+
+async def get_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = context.user_data['p_name']
+    price = context.user_data['p_price']
+    details = update.message.text
+    
+    conn = sqlite3.connect('store.db')
+    conn.execute("INSERT INTO products (name, price, details) VALUES (?, ?, ?)", (name, price, details))
+    conn.commit()
+    conn.close()
+    
+    await update.message.reply_text(f"✅ *{name}* successfully add ho gaya!", parse_mode='Markdown')
+    return ConversationHandler.END
+
+# --- MAIN ---
+def main():
+    init_db()
+    app = Application.builder().token(TOKEN).build()
+
+    # Add Product Conversation
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler("admin", admin_start_add)],
+        states={
+            NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)],
+            PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_price)],
+            DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_details)],
+        },
+        fallbacks=[],
+    )
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("panel", admin_panel))
+    app.add_handler(conv_handler)
+    
+    app.add_handler(CallbackQueryHandler(start, pattern='^back_to_start$'))
+    app.add_handler(CallbackQueryHandler(view_products, pattern='^view_prods$'))
+    app.add_handler(CallbackQueryHandler(delete_product, pattern='^del_'))
+    app.add_handler(CallbackQueryHandler(buy_process, pattern='^buy_'))
+    app.add_handler(CallbackQueryHandler(admin_decision, pattern='^(app|rej)_'))
+    
+    app.add_handler(MessageHandler(filters.PHOTO, handle_screenshot))
+
+    print("Bot started...")
+    app.run_polling()
+
+if __name__ == '__main__':
+    main()
